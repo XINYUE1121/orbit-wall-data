@@ -1,0 +1,71 @@
+name: Publish ORBIT wall
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: orbit-wall-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    outputs:
+      changed: ${{ steps.wall.outputs.changed }}
+    steps:
+      - id: wall
+        env:
+          MIRROR: https://xinyue1121.github.io/orbit-wall-data/wall.txt
+        run: |
+          python3 - <<'PY'
+          import os, json, time, datetime, pathlib, urllib.request
+          def fetch(url):
+              with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"OrbitWallSync/1.0 (+https://github.com/XINYUE1121/orbit-wall-data)"}), timeout=20) as r:
+                  data = r.read(65537)
+                  if len(data)>65536: raise ValueError('Oversize response')
+                  return data.decode('utf-8')
+          def clean(v, limit):
+              if not isinstance(v,str) or not v.strip() or len(v.encode('utf-16-le'))>limit*2:
+                  raise ValueError('Invalid text')
+              return ' '.join(v.split()).replace('|','｜').replace('<','＜').replace('>','＞')
+          rows=json.loads(fetch('https://orbit-wall.2509015417.workers.dev/wall.json'))
+          if not isinstance(rows,list) or len(rows)>30: raise ValueError('Invalid feed')
+          lines=[]
+          for r in rows:
+              stamp=datetime.datetime.fromtimestamp(r['created']/1000,datetime.timezone(datetime.timedelta(hours=8)))
+              lines.append('|'.join([stamp.strftime('%Y.%m.%d'),clean(r['author'],20),clean(r['body'],120)]))
+          body='\n'.join(lines+['END|'+str(len(lines))])
+          try:
+              old=fetch(os.environ['MIRROR']).partition('\n')[2]
+          except Exception:
+              old=None
+          changed=old!=body or os.getenv('GITHUB_EVENT_NAME')=='workflow_dispatch'
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: print('changed='+str(changed).lower(), file=f)
+          site=pathlib.Path('site')
+          site.mkdir(exist_ok=True)
+          (site/'wall.txt').write_text('WALL1|'+str(int(time.time()*1000))+'\n'+body,encoding='utf-8')
+          (site/'index.html').write_text('<meta charset="utf-8"><a href="wall.txt">ORBIT · 公开留言</a>',encoding='utf-8')
+          print('Published messages:',len(rows),'Changed:',changed)
+          PY
+      - uses: actions/upload-pages-artifact@v4
+        if: steps.wall.outputs.changed == 'true'
+        with:
+          path: site
+  deploy:
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
