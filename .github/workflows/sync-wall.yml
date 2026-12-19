@@ -45,10 +45,28 @@ jobs:
               old=fetch(os.environ['MIRROR']).partition('\n')[2]
           except Exception:
               old=None
-          changed=old!=body or os.getenv('GITHUB_EVENT_NAME')=='workflow_dispatch'
+          mirror=os.environ['MIRROR'].replace('wall.txt','charts.txt')
+          try:
+              previous=fetch(mirror)
+              if not previous.startswith('CHART1|'): previous=''
+          except Exception:
+              previous=''
+          try:
+              fresh=fetch('https://orbit-wall.2509015417.workers.dev/charts.txt')
+              parts=fresh.splitlines()
+              if not parts[0].startswith('CHART1|') or parts[-1]!='END|'+str(len(parts)-2): raise ValueError('chart format')
+              for item in parts[1:-1]:
+                  key,total,week=item.split('|')
+                  if len(key)!=32 or not 0<=int(week)<=int(total): raise ValueError('chart row')
+              charts=fresh
+          except Exception:
+              print('::warning::Cannot update charts, retaining previous snapshot')
+              charts=previous
+          changed=old!=body or charts.partition('\n')[2]!=previous.partition('\n')[2] or os.getenv('GITHUB_EVENT_NAME')=='workflow_dispatch'
           with open(os.environ['GITHUB_OUTPUT'],'a') as f: print('changed='+str(changed).lower(), file=f)
           site=pathlib.Path('site')
           site.mkdir(exist_ok=True)
+          if charts: (site/'charts.txt').write_text(charts,encoding='utf-8')
           (site/'wall.txt').write_text('WALL1|'+str(int(time.time()*1000))+'\n'+body,encoding='utf-8')
           (site/'index.html').write_text('<meta charset="utf-8"><a href="wall.txt">ORBIT · 公开留言</a>',encoding='utf-8')
           print('Published messages:',len(rows),'Changed:',changed)
